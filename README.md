@@ -84,7 +84,7 @@ The demo uses an accelerated minting rate (100x faster) to showcase token genera
 ### Prerequisites
 1.  **Node.js** & **Python 3.10+**
 2.  **OpenModelica** (Required for the physics simulation)
-    -   *Mac*: `brew install openmodelica`
+    -   *Mac*: there is no working Homebrew formula (it is disabled upstream). Install via conda-forge instead: see [Paper Experiments: PV Inverter Model](#-paper-experiments-pv-inverter-model-openmodelica) below.
     -   *Windows*: Download installer from openmodelica.org
 
 ### Installation
@@ -156,6 +156,61 @@ VITE_API_URL=http://localhost:5001
 4.  Wait for a few seconds. The mock simulation will randomly trigger a dip to **~200V**.
 5.  Observe the UI flash **RED** and a new entry appear in the Incident Log.
 6.  Check the API logs to see the "High Priority" transaction being dispatched.
+
+---
+
+## 📄 Paper Experiments: PV Inverter Model (OpenModelica)
+
+`iot-simulation/GridSystem.mo` (above) is the demo app's grid/load model and
+is unrelated to this. `modelica/PVInverter.mo` is a separate, real
+single-diode PV array model built for the Joulet paper's single-inverter
+gas experiment (`paper_experiments/single_inverter_hour.py`), which
+previously only had a simplified Python approximation
+(`iot-simulation/generate_mock_data.py`) with no series/shunt resistance
+and no real ODE/DAE solver behind it.
+
+### Install OpenModelica (no working Homebrew formula)
+
+```bash
+# download Miniforge (conda) for your architecture, then:
+bash Miniforge3-MacOSX-$(uname -m).sh -b -p ./.miniforge
+./.miniforge/bin/conda install -y -c conda-forge openmodelica
+export PATH="$(pwd)/.miniforge/bin:$PATH"   # put the conda env's compilers on PATH before simulating
+omc --version                                # should print something like v1.27.2-cmake
+```
+
+The first `omc` run also needs the Modelica Standard Library once:
+
+```bash
+echo 'installPackage(Modelica, "4.1.0+maint.om", exactMatch=true);' > /tmp/install_msl.mos
+./.miniforge/bin/omc /tmp/install_msl.mos
+```
+
+### Simulate and reproduce the table
+
+```bash
+# 1. (re)derive the fitted series/shunt resistance (Rs, Rp) for the panel
+#    -> modelica/fitted_params.json
+.miniforge/bin/pip install -q numpy scipy matplotlib
+.miniforge/bin/python modelica/fit_params.py
+
+# 2. validate: STC peak power ~4.9 kW, I-V/P-V curve with MPP marked
+#    (modelica/pv_iv_curve.png), and 0-5.5 kW / non-negative bounds check
+.miniforge/bin/python modelica/validate_pv.py
+
+# 3. run the 8 h / 1 Hz OpenModelica simulation and write
+#    iot-simulation/mock_data/modelica_pv.csv
+.miniforge/bin/python modelica/run_pv.py
+
+# 4. rerun the paper's single-inverter table against both inputs
+cd paper_experiments
+../.miniforge/bin/python single_inverter_hour.py --hour 11 --seeds 0,1,2,3,4 --source both
+```
+
+Step 4 prints a table comparing the Python generator and the real Modelica
+model across 5 seeds; `--source modelica` reads `modelica_pv.csv` at its
+native 1 Hz, `--source python` keeps the original zero-order-hold behavior
+over `realistic_sunny.csv` unchanged.
 
 ---
 

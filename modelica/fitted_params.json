@@ -1,0 +1,34 @@
+{
+  "panel": {
+    "Isc_ref_A": 9.8,
+    "Voc_ref_V": 46.5,
+    "Ns": 72,
+    "ideality_A": 1.2,
+    "Tref_K": 298.15,
+    "Eg_eV": 1.12
+  },
+  "mpp_target": {
+    "Vmp_V": 38.0,
+    "Pmp_W": 350.0,
+    "Imp_A": 9.210526315789474,
+    "fill_factor": 0.7680491551459293,
+    "note": "independent realistic nameplate target, not derived from generate_mock_data.py's own Rs=0 approximation (that target is circular for fitting Rs/Rp, see docstring)"
+  },
+  "fitted": {
+    "Rs_ohm": 0.23720586315852268,
+    "Rp_ohm": 2040.1934780800973,
+    "I0_A": 7.831887697793897e-09,
+    "Ipv_A": 9.800000014486335,
+    "Vt_V": 2.219841167311121
+  },
+  "validation": {
+    "Pmax_model_W": 350.0000000000001,
+    "Pmax_target_W": 350.0,
+    "Pmax_rel_err": 3.2481953634747437e-16,
+    "I_at_V_near_0": 9.798860721674242,
+    "I_at_V_near_0_expected_Isc": 9.8,
+    "I_at_Voc": -0.011135982559301455,
+    "I_at_Voc_expected": 0.0,
+    "neglected_Isc_Rs_over_Rp_term_A": 0.0011394102980571625
+  }
+}

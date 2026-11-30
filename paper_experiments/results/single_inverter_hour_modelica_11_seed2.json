@@ -1,0 +1,75 @@
+{
+  "input": {
+    "source": "/Users/keshavs/Desktop/Joulet/iot-simulation/mock_data/modelica_pv.csv",
+    "source_label": "modelica",
+    "generator": "modelica/PVInverter.mo (real single-diode SDM, Rs/Rp fitted, 350 W x 14 panels), via modelica/run_pv.py",
+    "simulated_day": "2026-02-24",
+    "hour_window": "11:00-12:00",
+    "raw_power_kw": [
+      3.2273,
+      3.4485,
+      3.4484,
+      3.4482,
+      3.4481,
+      3.448,
+      3.4478,
+      3.4477,
+      3.4476,
+      3.4474,
+      3.4473,
+      3.4472
+    ],
+    "raw_rows_in_hour": 3600,
+    "upsampling": "none: modelica_pv.csv is native 1 Hz, this hour's 3,600 rows used directly",
+    "seed": 2
+  },
+  "ard_constants": {
+    "T_tgt_s": 60.0,
+    "D_min_kJ": 1.0,
+    "D_max_kJ": 500.0,
+    "D_0_kJ": 10.0,
+    "m_bounds": [
+      0.6,
+      1.4
+    ]
+  },
+  "gas_per_mint_assumed": 70000,
+  "rows": [
+    {
+      "strategy": "Direct Push",
+      "mints": 3600,
+      "gas": 252000000,
+      "interval_min_s": 1.0,
+      "interval_max_s": 1.0,
+      "interval_mean_s": 1.0,
+      "reduction_vs_direct": 0.0
+    },
+    {
+      "strategy": "Static Batch (x100)",
+      "mints": 36,
+      "gas": 2520000,
+      "interval_min_s": 100.0,
+      "interval_max_s": 100.0,
+      "interval_mean_s": 100.0,
+      "reduction_vs_direct": 0.99
+    },
+    {
+      "strategy": "ARD, interval only",
+      "mints": 64,
+      "gas": 4480000,
+      "interval_min_s": 3.0,
+      "interval_max_s": 71.0,
+      "interval_mean_s": 56.1875,
+      "reduction_vs_direct": 0.9822222222222222
+    },
+    {
+      "strategy": "ARD, dual-signal",
+      "mints": 64,
+      "gas": 4480000,
+      "interval_min_s": 3.0,
+      "interval_max_s": 68.0,
+      "interval_mean_s": 55.78125,
+      "reduction_vs_direct": 0.9822222222222222
+    }
+  ]
+}
