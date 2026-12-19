@@ -1,217 +1,461 @@
-# ⚡ Joulet Digital Twin Platform
+# Joulet: A Blockchain-Enabled DePIN Oracle with Proof of Generation and Adaptive Frequency Control for Decentralized Renewable Energy Tokenization
 
-**Decentralized Energy Trading with Real-time Physics Simulation**
+**Paper:** IEEE Latin America Transactions — Submission ID 11225
 
-Joulet is a cutting-edge energy trading platform that bridges the gap between physical power grids and blockchain-based markets. It features a "Digital Twin" architecture where a real **Modelica** physics simulation drives the entire ecosystem, allowing for realistic testing of energy generation, grid instability (brownouts), and automated smart contract responses.
+**Authors:**
 
-**Note:** This is an MVP demonstrating the cryptographic protocol and oracle architecture. Production deployment would require distributed infrastructure and hardware-level security (TEEs).
+| Name | Role | ORCID | Email | Affiliation |
+|---|---|---|---|---|
+| Uma Jothi | Corresponding author | 0000-0002-5765-9194 | j_uma@cb.amrita.edu | Department of Computer Science and Engineering, Amrita School of Computing, Amrita Vishwa Vidyapeetham, Coimbatore, India |
+| Keshav S | Author | 0009-0001-3963-9675 | cb.sc.u4cse23222@cb.students.amrita.edu | Department of Computer Science and Engineering, Amrita School of Computing, Amrita Vishwa Vidyapeetham, Coimbatore, India |
+| Vimal Harihar SK | Author | 0009-0007-5084-4585 | cb.sc.u4cse23254@cb.students.amrita.edu | Department of Computer Science and Engineering, Amrita School of Computing, Amrita Vishwa Vidyapeetham, Coimbatore, India |
 
 ---
 
-## 🏗 System Architecture
+## 1. Overview
 
-The system is composed of four integrated layers:
+Joulet is a decentralized physical infrastructure network (DePIN) oracle and token-settlement system for solar energy. It is built around four ideas, all implemented in this repository:
 
-```mermaid
-graph TD
-    A[Physics Layer] -->|Modelica 230V AC| B[IoT Bridge]
-    B -->|RMS Voltage & Power| C[API Layer]
-    C -->|Transactions| D[Blockchain]
-    C -->|Live Websocket/Poll| E[Frontend]
-    D -->|Events| E
+- **Proof of Generation** — a producer's energy claim is only minted into tokens once it has been attested by a quorum of independent oracle nodes and checked against a physical plausibility bound (a device cannot report more energy than its rated capacity allows for the elapsed time).
+- **Adaptive Reporting Difficulty (ARD)** — instead of reporting every reading or batching on a fixed schedule, the reporting threshold ("difficulty") `D_t` is adjusted after every mint using a dual-signal control law (interval error + a market-price ratio) so that on-chain submissions track a target interval `T_tgt` regardless of how fast or slow the underlying generation is.
+- **Staked oracle reputation layer** — oracle nodes stake JLT in an `OracleRegistry` contract; their vote weight is `stake x reputation`, a batch is accepted only with a weighted two-thirds quorum, and an oracle that signs a batch which violates the physical bound is slashed and has its reputation halved.
+- **ERC-20 settlement** — accepted batches mint `JouletToken` (symbol `JLT`), with the convention **1 JLT = 1 kJ** of verified energy in the quorum-verified settlement path described below.
+
+The repository contains three layers that matter for reproducing the paper's results, plus a hackathon-era demo application built on top of the same contracts:
+
+1. **`blockchain/`** — the Solidity contracts (`JouletToken`, `OracleRegistry`) and their Hardhat test/deployment tooling.
+2. **`iot-simulation/`** — the Flask-based oracle nodes, consensus engine, ECDSA signer, and the experiment harness (`iot-simulation/experiments/`) that drives real transactions through a local Hardhat chain to produce the paper's latency, gas, scalability, and attack-resilience data.
+3. **`modelica/`** and **`iot-simulation/generate_mock_data.py`** — the physics data sources (a Python single-diode PV approximation and a real OpenModelica single-diode model) used as the generation traces for the experiments.
+4. **`paper_experiments/`** — the analysis scripts that turn the raw JSONL logs from (2) into the paper's tables and figures.
+
+The remaining top-level folders (`client/`, `joulet-wallet/`, `landing/`) are a React demo dashboard, a demo wallet app, and a marketing landing page built during an earlier hackathon phase of the project. They talk to the same contracts but are **not** part of the paper's experimental pipeline; they are documented in Section 5 for completeness but can be skipped by a reader only interested in reproducing the paper.
+
+---
+
+## 2. Repository structure
+
+```
+Joulet/
+├── README.md                          (this file)
+├── ACTION_ITEMS.md, API_DOCUMENTATION.md, ATTACK_DEFENSE_EXPLAINED.md,
+│   ATTACK_IMPROVEMENTS_SUMMARY.md, COMPLETION_SUMMARY.md, DEMO_CHECKLIST.md,
+│   FILES_CREATED.txt, HACKATHON_FIXES_SUMMARY.md,
+│   HACKATHON_PROPOSAL_GAP_ANALYSIS.md, IMPLEMENTATION_VERIFICATION.md,
+│   INTEGRATION_GUIDE.md, Joulet_Hackathon_Pitch_and_Evaluation.md,
+│   LOGICAL_FALLACIES_AND_FIXES.md, PRODUCTION_ROADMAP.md, PROJECT_INDEX.md,
+│   QUICK_REFERENCE.md, SETUP.md, STUCK_STATE_DIAGNOSIS.md,
+│   SYSTEM_DOCUMENTATION.md           (hackathon-era working documents, see 2.6)
+├── start.sh, start.bat                (one-shot demo-stack launcher, see 2.6)
+├── run_seq.py, run_long_experiments.sh,
+│   run_parallel.sh, run_profiles_60s.sh   (paper data-collection drivers, see 2.3)
+├── test-balance.js, check-dex-balance.js  (demo wallet/DEX balance checkers, see 2.6)
+│
+├── blockchain/                        (Solidity contracts + Hardhat project, see 2.1)
+│   ├── contracts/
+│   │   ├── JouletToken.sol
+│   │   └── OracleRegistry.sol
+│   ├── scripts/deploy.js
+│   ├── test/security.test.js
+│   ├── check-balances.js
+│   ├── hardhat.config.js, package.json
+│   └── artifacts/, cache/             (generated by `npx hardhat compile`)
+│
+├── iot-simulation/                    (oracle/consensus stack + experiment harness, see 2.2)
+│   ├── api_bridge.py, consensus_engine.py, oracle_node.py, solar_oracle.py,
+│   │   signer.py, zk_prover.py, grid_bridge.py, metrics_logger.py,
+│   │   generate_mock_data.py, integration_test.py, experiment_runner.py,
+│   │   market_simulation.py, token_simulation.py
+│   ├── GridSystem.mo
+│   ├── devices.json, requirements.txt, .env.example
+│   ├── mock_data/
+│   │   ├── realistic_sunny.csv, realistic_cloudy.csv, realistic_fraud.csv
+│   │   └── modelica_pv.csv
+│   └── experiments/
+│       ├── common.py
+│       ├── run_profile_trial.py, run_scale_level.py, run_consensus_sweep.py,
+│       │   run_ttarget.py, run_gas_arm.py, run_attack_trials.py,
+│       │   run_zk_overhead.py
+│       └── phase2.sh
+│
+├── modelica/                          (real OpenModelica PV model, see 2.4)
+│   ├── PVInverter.mo
+│   ├── fit_params.py, run_pv.py, validate_pv.py
+│   └── fitted_params.json, pv_iv_curve.png
+│
+├── paper_experiments/                 (figure/table reproduction, see 2.5)
+│   ├── ard_reference.py, single_inverter_hour.py, gas_arms_check.py,
+│   │   scale_steady_state.py, extract_table_data.py
+│   ├── scratch*.py                    (ad hoc, undocumented exploratory scripts)
+│   ├── data/*.jsonl                   (raw metrics logs, see Table in 4)
+│   ├── results/                       (JSON/Markdown tables derived from data/)
+│   ├── scripts/                       (fig5.. fig21 plotting scripts + pipeline.py, figstyle.py, make_all.py, make_paper_figures.py)
+│   ├── figures/                       (fig5..fig21 output, .png + .pdf)
+│   └── paper_figures/                 (IEEE-formatted fig_ard_profiles, fig8_gas_comparison_kJ)
+│
+├── client/                            (demo React dashboard, see 2.6)
+├── joulet-wallet/                     (demo wallet React/TS app, see 2.6)
+└── landing/                           (marketing landing page, see 2.6)
 ```
 
-### 1. Physics Layer (Modelica)
-- **File**: `iot-simulation/GridSystem.mo`
-- **Engine**: OpenModelica
-- **Simulation**: A realistic 230V AC Grid model (50Hz) with:
-    - **Variable Load Profile**: Simulates changing household consumption.
-    - **Noise Injection**: random voltage fluctuations.
-    - **Brownout Injection**: Artificial instability events (Voltage < 210V).
+### 2.1 `blockchain/` — contracts and tests
 
-### 2. IoT Bridge (Python)
-- **File**: `iot-simulation/grid_bridge.py`
-- **Tech**: OMPython
-- **Role**: Connects the Modelica simulation to the digital world. It calculates **RMS Voltage** in real-time from the raw AC sine wave and pushes telemetry to the API.
+| File | Purpose |
+|---|---|
+| `contracts/JouletToken.sol` | ERC-20 token (`JLT`, 18 decimals). Constructor mints 500,000 JLT to the deployer (for seeding demo DEX liquidity). Implements two independent settlement paths: (a) `reportEnergyProduction` — the original single-submitter MVP path, gated by `onlyOracleConsensus`, which also auto-mints a lightweight "Carbon Credit NFT" (tracked as a struct, not a full ERC-721) every 1,220 kWh accumulated per producer; and (b) `reportVerifiedBatch` — the paper's quorum-verified settlement path (Section IV-E, Algorithm 2): re-verifies oracle ECDSA signatures on-chain, requires a weighted two-thirds quorum from `OracleRegistry`, enforces a strictly increasing per-producer timestamp and a `kappa * P_rated * dt / 1000` kJ physical bound, and slashes every signer of a batch that exceeds the bound. Also contains `verifyPhysicsProof`, a **simplified pure-Solidity stand-in** for a ZK-SNARK verifier (checks `V*I ≈ P` within 5%, not a real Groth16 pairing check — see 2.2's `zk_prover.py`). |
+| `contracts/OracleRegistry.sol` | Staked oracle registry (paper Section IV-E). Oracles `stake()` JLT to become active once stake ≥ `minStake`; voting weight is `stake * reputation / 10000`; `slash()` (callable only by the bound settlement contract) removes `slashBps` of stake to a treasury address and halves reputation (floor 1%); `reward()` raises reputation by 1 percentage point per accepted batch, capped at 100%. No withdrawal path exists (documented in the contract's own comment as a prototype-scope limitation). |
+| `scripts/deploy.js` | Hardhat deployment script. Deploys `JouletToken` and calls `setOracleConsensus(deployer)` so the first Hardhat account can call the legacy `reportEnergyProduction` path. Run with `npx hardhat run scripts/deploy.js --network localhost`. Does **not** deploy or wire up `OracleRegistry` — that wiring (`setRegistry`, `setSettlement`, `registerDevice`) is done ad hoc inside `test/security.test.js` and `iot-simulation/experiments/common.py`. |
+| `test/security.test.js` | 28 Hardhat/Mocha/Chai tests (`npx hardhat test`) covering the quorum-verified path: honest operation (S1), signature forgery/tampering (S2), replay/ordering (S3), quorum and weight arithmetic (S4), the physical bound and slashing (S5, including a documented residual-risk test for in-capacity inflation), access control (S6), and a gas-measurement group (S7) that prints `gasUsed` for `n = 1, 3, 4, 7` oracle signatures. This is the test suite referenced as "Section VI-E" in the file's header comment. |
+| `check-balances.js` | Standalone Node/ethers.js script. Reads the deployed contract address from the demo API's `/api/status` endpoint (`http://localhost:5004`) and prints the JLT balance of two hardcoded demo wallets (a "DEX" wallet and a "producer" wallet). Part of the demo app, not the paper pipeline. |
+| `hardhat.config.js` | Solidity `0.8.20`; a single `hardhat` network with `chainId: 1337`. |
+| `package.json` | `@nomicfoundation/hardhat-toolbox ^4.0.0`, `hardhat ^2.19.0`, `@openzeppelin/contracts ^5.0.0`, `dotenv ^16.3.1`. Scripts: `npm test` → `hardhat test`, `npm run compile` → `hardhat compile`, `npm run deploy` → `hardhat run scripts/deploy.js --network localhost`. |
+| `artifacts/`, `cache/` | Hardhat's generated build output (ABI/bytecode JSON, build-info, Solidity file cache). Regenerated by `npx hardhat compile`; not hand-written. |
 
-### 3. API Layer (Flask)
-- **File**: `iot-simulation/api_bridge.py`
-- **Port**: 5001
-- **Intelligence**: Monitors grid health.
-    - **Normal Operation**: Aggregates energy production data.
-    - **Emergency Mode**: If Voltage drops below **210V**, it triggers a **High-Priority Transaction** to the blockchain to secure pending energy credits before a potential blackout.
+### 2.2 `iot-simulation/` — oracle stack, consensus engine, and experiment harness
 
-### 4. Blockchain Layer (Ethereum)
-- **Contract**: `JouletToken (JLT)`
-- **Role**: Decentralized ledger for energy verification ("Proof of Generation").
+This directory implements the live pipeline: a signed reading leaves a simulated device, is checked by one or more **oracle nodes**, forwarded to a **consensus engine** that runs reputation-weighted voting and the ARD controller, and is minted on-chain through the legacy `reportEnergyProduction` path (the live demo stack does **not** use `reportVerifiedBatch`/`OracleRegistry` — that quorum path is only exercised by `blockchain/test/security.test.js`).
 
-### 5. Visualization Layer (React)
-- **Dashboard**: `client/`
-- **Port**: 5173
-- **Features**: Live "Grid Monitor" with real-time voltage gauge and incident logs.
+| File | Purpose | Run with |
+|---|---|---|
+| `GridSystem.mo` | Demo-only OpenModelica grid model (230 V/50 Hz sine source, trapezoidal daily load profile, Gaussian voltage noise, a `PowerSensor`). Used by `api_bridge.py`'s optional grid simulator for the dashboard's voltage/brownout visualization. **Unrelated to the paper's PV experiments** — see `modelica/PVInverter.mo` for that. | Loaded by `api_bridge.py` via `OMPython` if `OMPython`/OpenModelica are installed; otherwise an RLC-circuit Python fallback is used. |
+| `generate_mock_data.py` | Phase 1 data generator. Implements a single-diode PV model (350 W/cell panel, 72 cells, 14 panels in series ≈ 5 kW) with a solar-noon irradiance bell curve, and writes three 288-row (5-minute-interval, 24 h) CSVs: `realistic_sunny.csv` (clean), `realistic_cloudy.csv` (40% chance of cloud attenuation), `realistic_fraud.csv` (15–20% chance of three injected fraud types: over-reporting, over-capacity, and nighttime generation). | `python generate_mock_data.py` (writes into `mock_data/`, overwriting the checked-in CSVs with newly randomized data — the experiment scripts in `experiments/` consume whatever is currently in `mock_data/`). |
+| `signer.py` | Phase 2. Loads `devices.json` (device ID → ECDSA private key), signs an arbitrary dict with `eth_account`'s `encode_defunct`/`sign_message` (EIP-191), and logs sign duration via `metrics_logger`. Exposes `sign_data()` and `process_csv()`, imported by every other component that needs to sign a reading. | `python signer.py` runs a self-test against `mock_data/sunny_day.csv`, a file **not present in this repo** (only `realistic_sunny.csv` exists) — running the file directly will print "No payloads generated." This does not affect `sign_data()`/`process_csv()` when imported by other scripts. |
+| `oracle_node.py` | Phase 3. A Flask server exposing `POST /api/oracle/submit`. Runs 5 structural checks on each signed reading: (1) ECDSA signature recovery against `devices.json`, (1b) `V*I == P` physics check, (2) ≤ 5 kW capacity, (3) daylight-hours (6–18h) generation, (3b) a ±300 s replay-timestamp window plus a nonce-based duplicate-submission check, (4) no >3 kW spike since the device's last reading, and (5) a weather-correlation hook (queries `api.open-meteo.com` unless `JOULET_SKIP_WEATHER=1`; its result is currently **not enforced** — the check is present but commented out, per the file's own MVP note). Forwards `VALID`/`INVALID` votes to the consensus engine. Supports `--malicious` to make the node vote the opposite of its own validation outcome (used in the attack-trial experiments). | `python oracle_node.py --port 5001 --id oracle_1 [--malicious]` |
+| `consensus_engine.py` | Phase 4. Flask server exposing `POST /api/consensus/vote` and `GET /api/consensus/status`. Aggregates oracle votes by a per-node reputation weight (starts at 1.0; when the batch is accepted, +0.02 for each node that voted VALID and −0.1 for each that voted INVALID; when it is rejected, +0.05 for each INVALID voter and −0.15 for each VALID voter — i.e. agreeing with the eventual outcome is always rewarded, disagreeing always penalized, with rejection-side rewards/penalties larger than acceptance-side ones), accepts a reading once ≥66% of received vote weight is `VALID` and at least `CONSENSUS_QUORUM` votes have arrived, accumulates accepted readings' `Power_kW` into a batch, computes a Merkle root over the batch (SHA-256, not keccak), and once the accumulated energy crosses `difficulty_threshold`, calls `reportEnergyProduction` on-chain via `solar_oracle.py` and then adjusts `difficulty_threshold` by ±20%/−20% depending on whether the previous submission interval was faster/slower than `DIFF_TARGET_INTERVAL` (default 15 s). This is the live demo's ARD controller — note it differs from the dual-signal `D_{k+1} = D_k (1 + (T_tgt - dt)/T_tgt) * sat(m)` law implemented in `paper_experiments/ard_reference.py`; the paper's reference ARD simulation and gas/profile experiments in `iot-simulation/experiments/` drive this same engine but measure its behavior empirically rather than assuming the closed-form law. | `python consensus_engine.py` (port from `CONSENSUS_PORT`, default 5010) |
+| `solar_oracle.py` | `SolarOracle` class: a thin `web3.py` wrapper that signs and sends a `reportEnergyProduction` transaction (hardcoded minimal ABI for that function and the `EnergyReported` event), waits for the receipt, and logs `mint_tx_sent`/`mint_tx_confirmed` events (with real gas used) via `metrics_logger`. Also has a `simulate_solar_production()` / `run_continuous_monitoring()` standalone mode. Imported by `api_bridge.py`, `consensus_engine.py`, and the `experiments/` scripts as the one contract-interaction code path. | `python solar_oracle.py` runs a standalone continuous-monitoring demo against the configured RPC/contract. |
+| `api_bridge.py` | Flask REST API (default port from `API_PORT`, env default 5000; the demo stack runs it on 5004) exposing health/status endpoints, `/api/energy/reading`, `/api/energy/report`, `/api/grid/status`, a DEX-trade ledger endpoint, and admin/testing endpoints. Also runs two optional background threads: a physics-based (single-diode) solar-production simulator, and a grid simulator that uses real `OMPython`/OpenModelica if available, else an RLC-circuit Python fallback — both feed the same `process_reading()` path that `consensus_engine.py`'s logic duplicates for the non-consensus (legacy) demo flow. Detects brownouts (<210 V) and immediately flushes any accumulated energy to the blockchain. | `python api_bridge.py` |
+| `grid_bridge.py` | Standalone script that drives `GridSystem.mo` through `OMPython` in a step loop and `POST`s voltage/current/power readings to `api_bridge.py`'s `/api/grid/status`. Falls back to an RLC-circuit Python mock (`mock_loop()`) if `OMPython` is unavailable, in which case it also posts synthetic energy readings to `/api/energy/reading`. | `python grid_bridge.py` |
+| `integration_test.py` | CLI tool that reads one of the three `mock_data/*.csv` scenario files, signs each row with `signer.py`, and `POST`s it to `http://127.0.0.1:5001/api/oracle/submit` at a configurable pace — a manual way to watch the oracle/consensus pipeline react to realistic or fraudulent data. Note: posts to a single oracle node's `/api/oracle/submit`, which is served by `oracle_node.py`, not `api_bridge.py` as the file's module comment ambiguously suggests. | `python integration_test.py --scenario {sunny,cloudy,fraud} --speed 1.0` |
+| `metrics_logger.py` | Shared JSONL event logger. No-ops unless the environment variable `JOULET_METRICS_FILE` is set; when set, every `log_event(stage, **fields)` call across every component appends one JSON line (`stage`, `timestamp_ms`, optional `profile_label`/`run_id`, plus whatever fields the caller passes) to that file. This is the sole data-collection mechanism behind every file in `paper_experiments/data/`. Also exposes `payload_sig_id()`, a SHA-256 hash of a sorted-JSON payload used as a stable reading identifier across components. | Imported, not run directly. |
+| `zk_prover.py` | CLI mock of a Groth16 ZK-SNARK prover. Runs the real `V*I == P` check in Python, then (regardless of whether it needed to) sleeps for ~3.5 s total across three `time.sleep()` calls to simulate proof-generation latency, emits a fabricated proof object with placeholder hex strings, and calls the contract's real `verifyPhysicsProof()` view function to show on-chain acceptance/rejection. The file's own docstring and the `experiments/run_zk_overhead.py` logs are explicit that this is **not** a real zero-knowledge proof system — it is a latency/gas placeholder for where one would go. | `python zk_prover.py --amount 3.5 [--fraud]` |
+| `market_simulation.py` | Standalone, 24-hour-simulated (1,440-step) constant-product-AMM (`x*y=k`) toy market model: solar-noon-centered minting, 80% producer sell pressure, randomized buyer demand. Not wired to any contract or the metrics pipeline; purely an illustrative matplotlib figure. Writes `market_dynamics.png` to the current directory. | `python market_simulation.py` |
+| `token_simulation.py` | Standalone, 24-hour-simulated token-flow toy model: solar-noon minting into a "producer" balance, random P2P transfers to a "consumer" balance, random "burns" to a "utility" balance. Not wired to any contract. Writes `token_lifecycle.png`. | `python token_simulation.py` |
+| `experiment_runner.py` | A fourth, independent toy ARD simulator (separate from `consensus_engine.py`'s live logic and from `paper_experiments/ard_reference.py`'s reference law) that reproduces 4 generation cases (high/low/volatile/ramp) over 300 simulated seconds with a simpler multiplicative difficulty update (`*1.1`/`*0.9`). Writes `experimental_results_4cases.png`. This script is **not** referenced by any `paper_experiments/` figure or table script — it predates the paper's ARD reference implementation. | `python experiment_runner.py` |
+| `requirements.txt` | `web3`, `flask`, `flask-cors`, `python-dotenv`, `requests`, `OMPython` (no version pins). **Incomplete** for several scripts in this directory and in `experiments/`: `numpy`, `matplotlib`, `pandas` (used by `market_simulation.py`/`token_simulation.py`/`generate_mock_data.py`'s neighbors), and `pytz` (used by `oracle_node.py`) are imported but not listed here — see Section 7's note. |
+| `.env.example` | Template for `RPC_URL`, `CONTRACT_ADDRESS`, `ORACLE_PRIVATE_KEY`, `PRODUCER_ADDRESS`, `API_PORT`, `API_HOST`, `REPORTING_THRESHOLD`, `READING_INTERVAL`. The keys/addresses shown are well-known Hardhat test-network defaults (the first default Hardhat account and a fixed test private key), not secrets. |
+| `devices.json` | Maps 24 demo device IDs (`solar_node_alpha/beta/gamma/delta`, `sim_inverter_01`…`20`) to raw ECDSA private keys used only to sign readings against the local Hardhat chain in `signer.py`/`oracle_node.py`/the experiment harness. These are local test keys with no funds or purpose outside this repository's own Hardhat network. |
+| `mock_data/realistic_sunny.csv`, `realistic_cloudy.csv`, `realistic_fraud.csv` | `Timestamp,Device_ID,Voltage,Current,Power_kW`, 288 rows each (5-minute resolution, one simulated day), written by `generate_mock_data.py`. These are the inputs consumed by the `experiments/` scripts (via hour-window filtering) and by `single_inverter_hour.py`'s `--source python` mode. |
+| `mock_data/modelica_pv.csv` | Same column layout, native **1 Hz** resolution, 28,800 rows (an 8-hour window, 06:00–14:00 on the simulated day 2026-02-24), written by `modelica/run_pv.py` from the real OpenModelica single-diode model. Consumed by `single_inverter_hour.py --source modelica`. |
+| `experimental_results_4cases.png`, `market_dynamics.png`, `token_lifecycle.png` | Pre-generated output images from `experiment_runner.py`, `market_simulation.py`, and `token_simulation.py` respectively. Illustrative, not inputs to any figure/table script. |
+
+#### `iot-simulation/experiments/` — the paper's real-transaction data-collection harness
+
+Everything in this subfolder spins up **real** `oracle_node.py` + `consensus_engine.py` processes against a **real**, freshly deployed `JouletToken` on a local Hardhat chain, and replays **real CSV rows** (re-timestamped and re-signed) through them — nothing here is a closed-form simulation of the pipeline's behavior; the numbers come from actual HTTP round-trips, actual consensus votes, and actual mined transactions.
+
+| File | Purpose | Usage |
+|---|---|---|
+| `common.py` | Shared infrastructure: `Stack` (deploys an isolated `JouletToken` + launches N `oracle_node.py` subprocesses + 1 `consensus_engine.py` subprocess, each on its own ports, authorized to its own contract instance so parallel experiment stacks never share nonces or state), `ReadingSubmitter` (signs and broadcasts one CSV row to every oracle node in a stack, refreshing its timestamp/nonce), `load_csv`/`rows_in_hours` (loads and hour-filters a `mock_data/*.csv`), and `hh_key()` (derives a standard Hardhat account's private key from the well-known test mnemonic, by HD index). | Imported by every `run_*.py` script below; not run directly. |
+| `run_profile_trial.py` | Runs one of four generation-profile trials (`A_high`, `B_low`, `C_volatile`, `D_ramp` — taken from specific hour-windows of `realistic_sunny.csv`/`realistic_cloudy.csv`) through a real 3-oracle stack for a given duration. Behind **Figs. 5–7, 9, 19, 20** (latency breakdown/CDF, convergence boxplot, Ttarget sensitivity reference, ARD tracking error). | `python experiments/run_profile_trial.py <profile> <trial_idx> <duration_s> <target_interval_s> <stack_id> <metrics_file>` |
+| `run_scale_level.py` | Runs `N` concurrent simulated inverters (each with its own `devices.json` identity) streaming real CSV rows through one 3-oracle stack, for `N` in `{1, 5, 10, 20}`. Behind **Fig. 13** (scalability throughput) and **Fig. 21** (sustained throughput); also consumed by `paper_experiments/scale_steady_state.py`. | `python experiments/run_scale_level.py <n_devices> <duration_s> <stack_id> <metrics_file>` |
+| `run_consensus_sweep.py` | Runs the consensus engine with `n = 1, 3, 5, 7` oracle nodes (quorum = n) against the same input window, measuring agreement latency. Behind **Fig. 15** (consensus latency vs. node count). | `python experiments/run_consensus_sweep.py <metrics_file>` |
+| `run_ttarget.py` | Runs one consensus engine configured with a given `DIFF_TARGET_INTERVAL` against a constant real input stream. Behind **Fig. 9** (Ttarget sensitivity, real-traffic version). | `python experiments/run_ttarget.py <target_s> <duration_s> <stack_id> <metrics_file>` |
+| `run_gas_arm.py` | Runs one of three "arms" against the identical real input stream (`realistic_sunny.csv`, 08:00–14:00, 1 reading/s, 120 s): `direct` (one `reportEnergyProduction` tx per reading, via `solar_oracle.py` directly), `static` (accumulate to a fixed 10 kWh/kJ threshold, no adaptation), or `ard` (the full oracle/consensus stack with ARD, `T_tgt = 15 s`). Gas values are real Hardhat transaction receipts. **This is the real-transaction gas-comparison campaign behind Fig. 8 and the 81.89% gas-per-hour reduction figure** (see Section 4). | `python experiments/run_gas_arm.py {direct,static,ard} <trial_idx> <metrics_file>` |
+| `run_attack_trials.py` | `trials` mode: 10 independent trials, each a fresh 4-oracle stack (one oracle, `oracle_4`, running `--malicious`), streaming honest `solar_node_alpha` readings and injecting one of each fraud class from `realistic_fraud.csv` (physics violation, capacity violation, nighttime generation) plus one forged-signature packet. `long` mode: one continuous 240 s run with periodic fraud injection, for reputation-trajectory plotting. Behind **Figs. 11, 12, 16, 17, 18, 20** (attack timeline, stake trajectories, fraud confusion matrix, precision/recall, trust score over time, uptime by node). | `python experiments/run_attack_trials.py {trials,long} <metrics_file>` |
+| `run_zk_overhead.py` | Mints 10 readings with and 10 without the `zk_prover.py` mock-proof step, via real transactions against a fresh contract. The script's own docstring repeats the caveat that `zk_prover.py` is a sleep-based mock and `verifyPhysicsProof` is a simplified check, not a pairing verifier — gas numbers are real receipts, proof-generation latency is not. Behind **Fig. 14** (ZK overhead). | `python experiments/run_zk_overhead.py <metrics_file>` |
+| `phase2.sh` | A zsh orchestration script that runs the device-count sweep, consensus-node sweep, attack trials, and the Ttarget/gas/ZK experiments in a particular order (to avoid contending loads). **Hardcodes the absolute path `/Users/keshavs/Desktop/Joulet_Beta/iot-simulation`** from the original development machine — it will not run as-is from a clone of this repository; see Section 9. |
+
+### 2.3 Root-level experiment drivers
+
+| File | Purpose |
+|---|---|
+| `run_seq.py` | Runs each of the 4 profiles × 2 trials sequentially (900 s each, `target_interval_s = 60.0`) via `run_profile_trial.py`, writing into `paper_experiments/data/profiles_<name>_60s.jsonl`. Behind the `_60s` variants of Figs. 7/19 (`fig19_ard_tracking_error_60s.py`). |
+| `run_long_experiments.sh`, `run_parallel.sh`, `run_profiles_60s.sh` | Bash variants of the same 60 s-target profile/Ttarget data collection, run in parallel instead of sequentially. **All three hardcode the absolute path `/Users/keshavs/Desktop/Joulet_Beta/iot-simulation`**, same caveat as `phase2.sh` above. |
+
+### 2.4 `modelica/` — the real OpenModelica PV model
+
+| File | Purpose |
+|---|---|
+| `PVInverter.mo` | A real OpenModelica single-diode PV array model (`PVArray8Hour`): Newton–Raphson solves `I = Ipv - I0*(exp((V+I*Rs)/Vt)-1) - (V+I*Rs)/Rp` for current given voltage, with the same panel constants as `generate_mock_data.py` (350 W/cell, 72 cells, 14-panel string) but with **fitted, non-zero series/shunt resistance** (`Rs`, `Rp`) — `generate_mock_data.py`'s simplified Python approximation implicitly assumes `Rs=0, Rp=∞`. Simulates an 8-hour clear-sky window with seeded cloud transients and fixed-ratio MPPT. |
+| `fit_params.py` | Fits `Rs`/`Rp` so the model's I-V curve passes through an independent, realistic 350 W nameplate MPP (`Vmp=38.0 V`, `Pmp=350.0 W`, fill factor 0.768) — chosen specifically to avoid the circularity of fitting against `generate_mock_data.py`'s own zero-resistance MPP approximation (explained in the script's docstring). Writes `fitted_params.json`. |
+| `run_pv.py` | Drives `PVInverter.mo` through `omc` (the OpenModelica compiler/interpreter) for an 8-hour, 1 Hz simulation (28,800 samples), maps model time `[0,8h)` to clock hours `[6:00,14:00)` on simulated day `2026-02-24`, and writes `iot-simulation/mock_data/modelica_pv.csv` in the same column layout as `realistic_sunny.csv`. |
+| `validate_pv.py` | Three checks before the model is used for any paper result: (1) STC peak power lands in [4.7, 5.1] kW; (2) traces the fitted model's I-V/P-V curve in Python and saves `pv_iv_curve.png` with the MPP marked; (3) bounds-checks every row of `modelica_pv.csv` (`0 ≤ Power_kW ≤ 5.5`, non-negative V/I). |
+| `fitted_params.json` | Output of `fit_params.py`: the fitted `Rs_ohm`/`Rp_ohm` and the panel constants used to derive them. |
+| `pv_iv_curve.png` | Output of `validate_pv.py`. |
+
+### 2.5 `paper_experiments/` — figure and table reproduction
+
+| File | Purpose |
+|---|---|
+| `ard_reference.py` | **Standalone, closed-form reference implementation** of the dual-signal ARD controller (paper Eq. 4: `D_{k+1} = clip(D_k * (1 + (T_tgt - dt_k)/T_tgt) * sat(P_ref/P_mkt))`), run over 4 synthetic profiles (A: 1.5 kW constant, B: 0.1 kW constant, C: Poisson cloud transients, D: linear sunrise ramp) across 30 seeds, compared against three baselines (`fixed_interval`, `dev_heartbeat`, `ard_interval` = market signal off). This is **not** driven by real HTTP traffic — it is the mathematical reference behind **Fig. 3 / `fig_ard_profiles`** and the convergence/within-tolerance statistics table, with every constant (`T_TGT=60`, `D_MIN=1`, `D_MAX=500`, `D_0=10`, `m∈[0.6,1.4]`, noise/OU parameters) declared at the top of the file. Also runs a `frozen_signal_check()` (fixed-point convergence of `x → m x (2-x)`). Writes `results/ard_reference_results.json` and `.md`. |
+| `single_inverter_hour.py` | The script behind **Table II**: a one-hour (3,600 s), 1 Hz single-inverter comparison of `Direct Push`, `Static Batch (×100)`, `ARD interval-only`, and `ARD dual-signal`, using **real generation data** (either the Python `generate_mock_data.py` output, zero-order-held to 1 Hz, or the native-1-Hz OpenModelica `modelica_pv.csv`). Assumes a constant 70,000 gas/mint (stated explicitly as an assumption, not a measurement — the measured 110,281–146,849 gas/tx figures come from the separate real-transaction campaign in `iot-simulation/experiments/`). **This is the source of the 98.22% transaction-count reduction figure** (ARD vs. Direct Push mint count at hour 11: 64 mints vs. 3,600 — see Section 4). |
+| `gas_arms_check.py` | Recomputes the "hourly gas in quorum mode" numbers (paper Table IV) directly from `data/gas_comparison.jsonl` (the real Hardhat receipts collected by `iot-simulation/experiments/run_gas_arm.py`), applying the same "≥100 logged readings per trial" clean-trial filter as `scripts/fig8_gas_comparison_errorbars.py`. **This is the source of the 81.89% gas-per-hour reduction figure** (ARD vs. Direct Push, real measured gas — see Section 4). Writes `results/gas_arms_check.json`. |
+| `scale_steady_state.py` | Splits each `data/scale.jsonl` device-count run into a "whole-run" average and a "steady-state" (40–120 s) average, to show that averaging over the whole 120 s run (which includes a cold-start burst of mints while the accumulator fills from an initial difficulty far below equilibrium) overstates the sustained rate. Writes `results/scale_steady_state.json`. |
+| `extract_table_data.py` | Pulls the same JSONL logs used by figs 5, 6, 8, 13, 15, 21 into one consolidated JSON (printed to stdout) of publication-ready numbers (latency breakdown means, CDF percentiles, gas-reduction percentages, throughput per device count, consensus-latency scaling, steady-state throughput windows). A convenience aggregator, not an independent computation. |
+| `scratch*.py` (`scratch.py`, `scratch2.py`, `scratch_fig8.py`, `scratch_issue1.py` … `scratch_issue4b.py`) | Ad hoc, undocumented exploratory scripts (no module docstrings) used while investigating specific numeric issues during the paper's revision. **Not part of the figure/table pipeline** — `scripts/make_all.py` and `scripts/make_paper_figures.py` do not call them. Left in the repository for audit purposes; not described further here since their purpose cannot be verified from their content without speculation. |
+| `data/*.jsonl` | Raw JSONL event logs written by `metrics_logger.py` during the `iot-simulation/experiments/` runs. See the table in Section 4 for which file backs which figure/table. |
+| `results/*.json`, `results/*.md` | Derived numeric outputs of the scripts above (`ard_reference_results.*`, `gas_arms_check.json`, `scale_steady_state.json`, and the per-hour/per-seed/per-source `single_inverter_hour_*.json` files). |
+| `scripts/figstyle.py` | Shared plotting style (IEEE single/double-column sizing, a colorblind-safe palette, serif font with embedded TrueType for PDF) and `load_events()`/`save()` helpers used by every `figN_*.py` script. Not a figure itself. |
+| `scripts/pipeline.py` | `group_runs()`/`pipeline_records()`: joins the raw per-stage JSONL events (`packet_signed`, `packet_submitted`, `oracle_received`, `oracle_verified`, `consensus_reached`, `mint_called`, `mint_tx_confirmed`) of one run into per-reading stage-latency records and per-mint batch records. Used by figs 5, 6, 7, and `extract_table_data.py`. |
+| `scripts/fig5_latency_breakdown.py` | Stacked bar of mean per-stage pipeline latency (sign/transport/validate/consensus/mint-confirm + ARD batch-accumulation wait) per generation profile. |
+| `scripts/fig6_latency_cdf.py` | CDF of end-to-end latency (signed → mint confirmed) per profile, with p50/p95/p99 annotations. |
+| `scripts/fig7_convergence_boxplot.py` | Box plot of ARD difficulty convergence time per profile (first instant after which `D_t` stays within ±25% of the trial's steady-state value for the rest of the trial). |
+| `scripts/fig8_gas_comparison_errorbars.py` | Bar chart with error bars of gas/hour and gas/unit-energy for Direct Push vs. Static Batch (10 kJ) vs. Joulet ARD, from `data/gas_comparison.jsonl`, same ≥100-reading clean-trial filter as `gas_arms_check.py`. |
+| `scripts/fig9_ttarget_sensitivity.py` | `D_t` trajectory for `T_target ∈ {30, 60, 120}` s under the same real constant input stream, with a theoretical steady-state `D* = r × T_target` overlay. |
+| `scripts/fig10_lyapunov_phase_portrait.py` | Return-map (`D_{t+1}` vs. `D_t`) and a Lyapunov function `V(D_t) = (D_t - D*)^2/D*^2` to argue stability of the ARD update law, from real difficulty-adjustment event sequences. |
+| `scripts/fig11_attack_timeline.py` | Per-trial fraud-injection timeline (10 attack trials) with slash events; a dumbbell plot of the malicious oracle's reputation before first slash vs. after the trial's last slash. |
+| `scripts/fig12_stake_trajectories.py` | Oracle reputation ("stake weight") trajectories over the continuous 240 s attack run, 3 honest nodes vs. 1 Byzantine node, with slash markers. |
+| `scripts/fig13_scalability_throughput.py` | Verified-reading/mint-tx throughput and gas/hour vs. concurrent device count (1/5/10/20). |
+| `scripts/fig14_zk_overhead.py` | Latency and gas overhead of the mock ZK-proof step vs. ECDSA-only minting, with the mock-prover caveat repeated and visually hatched in the figure. |
+| `scripts/fig15_consensus_latency.py` | Box plot of consensus agreement latency vs. number of oracle nodes (1/3/5/7). |
+| `scripts/fig16_fraud_confusion_matrix.py` | Fraud-detection confusion matrix (TP/FP/TN/FN) from the attack-trial injection/decision event pairing. |
+| `scripts/fig17_precision_recall.py` | Precision/recall/F1 computed from the same confusion-matrix pairing. |
+| `scripts/fig18_trust_score_over_time.py` | Reputation ("trust score") over time for honest vs. malicious nodes, trial 0 only. |
+| `scripts/fig19_ard_tracking_error.py`, `fig19_ard_tracking_error_60s.py` | Boxplot of ARD mint-interval tracking error (MAE/RMSE against the target interval), for `T_target = 15 s` and `60 s` respectively. |
+| `scripts/fig20_uptime_by_node.py` | Oracle uptime/eligibility (fraction of time reputation > 0.1) per node across the attack-trial sequence. |
+| `scripts/fig21_sustained_throughput.py` | Rolling tx/min throughput over time for the `scale_10` run (max logged device count), 15 s sliding window. |
+| `scripts/make_all.py` | Runs all 18 `figN_*.py` scripts in sequence against the final datasets, collecting every script's printed summary-stats block into `data/summary_stats.txt`. Exits non-zero (and lists which scripts failed) if any figure script errors. |
+| `scripts/make_paper_figures.py` | Produces the two IEEE-camera-ready exports used directly in the paper's current revision: `paper_figures/fig_ard_profiles.{png,pdf}` (re-plots `ard_reference.py`'s Fig. 3 in IEEE single-column format, same constants/seed) and `paper_figures/fig8_gas_comparison_kJ.{png,pdf}` (re-plots the gas comparison with corrected kJ/kW units). Explicitly changes no experiment or controller logic — only plotting/units/export format, per its own header comment. |
+| `figures/*.png`, `figures/*.pdf` | Output of the 18 `figN_*.py` scripts (`fig5`…`fig21`, 300 dpi PNG + vector PDF). |
+| `paper_figures/*.png`, `paper_figures/*.pdf` | Output of `make_paper_figures.py`. |
+
+### 2.6 Demo application and hackathon documentation (not part of the paper pipeline)
+
+- **`client/`** — a React 19 + Vite dashboard (`App.jsx`, single-file component tree; `ErrorBoundary.jsx`). Polls `api_bridge.py`'s REST API (`VITE_API_URL`, default `http://localhost:5004`) to show live energy metrics, a grid-voltage gauge, and incident log, using `recharts` for charts and `web3` for optional on-chain reads. `npm run dev` (port 5173).
+- **`joulet-wallet/`** — a React 19 + TypeScript + Vite demo wallet (`src/App.tsx` + `src/components/*`, `src/core/{keyManager,networkManager,transactionManager}.ts`, `src/store/walletStore.ts` using `zustand`). Lets a user pick a demo Hardhat account, view JLT/ETH balances, send/swap/deposit through `ethers.js` against the local Hardhat chain and `api_bridge.py`, view a device list, grid status, activity log, and an "Attack Panel" (`AttackPanel.tsx`/`AttackPanel-Interactive.tsx`) that triggers fraud-style demo transactions against the live stack for presentation purposes. `AttackPanel-Old.tsx.bak` is a disabled/backup file, not part of the build. **`transactionManager.ts`'s `submitBatch()` calls a function `submitVerifiedBatch(uint256,bytes32)` that does not exist on `JouletToken.sol`** (the contract's quorum-verified entry point is `reportVerifiedBatch(Batch,bytes[])`, a different signature) — this code path is stale and will revert if invoked; see Section 7. `npm run dev -- --port 5174`.
+- **`landing/`** — a static Vite site (`index.html`, `main.js` using GSAP `ScrollTrigger` for scroll animations, `styles.css`, `assets/*.png`) — a marketing/pitch landing page for the hackathon project. `npm run dev`.
+- **Root `*.md`/`*.txt` documents** (`ACTION_ITEMS.md`, `API_DOCUMENTATION.md`, `ATTACK_DEFENSE_EXPLAINED.md`, `ATTACK_IMPROVEMENTS_SUMMARY.md`, `COMPLETION_SUMMARY.md`, `DEMO_CHECKLIST.md`, `FILES_CREATED.txt`, `HACKATHON_FIXES_SUMMARY.md`, `HACKATHON_PROPOSAL_GAP_ANALYSIS.md`, `IMPLEMENTATION_VERIFICATION.md`, `INTEGRATION_GUIDE.md`, `Joulet_Hackathon_Pitch_and_Evaluation.md`, `LOGICAL_FALLACIES_AND_FIXES.md`, `PRODUCTION_ROADMAP.md`, `PROJECT_INDEX.md`, `QUICK_REFERENCE.md`, `SETUP.md`, `STUCK_STATE_DIAGNOSIS.md`, `SYSTEM_DOCUMENTATION.md`) — working documents written during an earlier hackathon phase of the project (pitch material, a proposal/implementation gap analysis, a production roadmap, setup/demo checklists, a diagnosis of a frontend bug). They describe the demo application above, predate the paper's current experimental revision, and are **not required to reproduce any paper result**. They are not further summarized here since doing so accurately would require re-verifying each one's claims against the current code, which is outside the scope of this README.
+- **`start.sh` / `start.bat`** — one-shot launcher for the full demo stack (Hardhat node → deploy → `api_bridge.py` → `client/` → `joulet-wallet/`). Checks for Node.js and Python3 on `PATH`, creates a Python venv in `iot-simulation/venv` if absent, and installs frontend dependencies on each run.
+- **`test-balance.js`, `check-dex-balance.js`** — standalone Node/ethers.js scripts that print JLT balances of hardcoded demo wallets (a "DEX" wallet, Hardhat Account #9, and a "producer" wallet, Hardhat Account #0) against the locally running demo stack. Not part of the paper pipeline.
 
 ---
 
-## 🌟 Key Features
+## 3. Requirements and installation
 
-### ✅ Real-time Brownout Detection
-The system monitors the grid 10 times per second. If the RMS voltage dips below the safety threshold (210V), the system identifies a "Brownout" event.
+Exact package names/version ranges below are taken verbatim from this repository's own `package.json`/`requirements.txt` files; no version is invented. Where the repository itself does not pin a version (Node.js, Python), this is stated explicitly rather than guessed.
 
-### ✅ Automated Blockchain Response
-Upon detecting instability, the IoT layer automatically "flushes" any accumulated energy credits to the blockchain. This ensures that energy producers are credited for their generation even if the grid goes down moments later.
+### 3.1 Blockchain (`blockchain/`)
 
-### ✅ Visual "Digital Twin" Dashboard
-The frontend provides a dedicated **Grid Monitor** view that mirrors the state of the physics simulation, showing:
-- Live Voltage Gauge (Green/Red)
-- Real-time Sine Wave visualization
-- Historical Log of grid anomalies
+- Node.js — no version is pinned in `blockchain/package.json`; `start.sh` checks only that `node` exists on `PATH` and asks for Node.js 18+.
+- Solidity `0.8.20` (set in `hardhat.config.js`; installed automatically by Hardhat).
+- `npm install` inside `blockchain/` installs:
+  - `hardhat ^2.19.0`
+  - `@nomicfoundation/hardhat-toolbox ^4.0.0` (bundles ethers.js, Mocha/Chai, `hardhat-network-helpers`, gas reporting, etc. — this is where `test/security.test.js`'s `require("@nomicfoundation/hardhat-network-helpers")` comes from)
+  - `@openzeppelin/contracts ^5.0.0`
+  - `dotenv ^16.3.1`
 
----
-
-## ⚙️ Configuration Note
-
-**Token Conversion Rate:**
-- **Hackathon/Demo Configuration:** 10 kWh = 1 JLT (for fast demonstrations and real-time token visualization)
-- **Production Recommendation:** 1000 kWh = 1 JLT (per economic model in proposal)
-- **Adjustable:** The `currentDifficulty` parameter in `blockchain/contracts/JouletToken.sol` (line 24) is dynamically adjustable
-
-The demo uses an accelerated minting rate (100x faster) to showcase token generation during hackathon presentations. For production deployment, this would be changed to 1000 before deploying the contract.
-
----
-
-## 🚀 Getting Started
-
-### Prerequisites
-1.  **Node.js** & **Python 3.10+**
-2.  **OpenModelica** (Required for the physics simulation)
-    -   *Mac*: there is no working Homebrew formula (it is disabled upstream). Install via conda-forge instead: see [Paper Experiments: PV Inverter Model](#-paper-experiments-pv-inverter-model-openmodelica) below.
-    -   *Windows*: Download installer from openmodelica.org
-
-### Installation
-```bash
-# 1. Install dependencies
-cd joulet-project
-chmod +x start.sh
-
-# 2. Start the full stack (Blockchain, API, Grid Sim, Frontend)
-./start.sh
-# Select Option 1 ("Start Full Stack")
-```
-
-### Manual Startup (for debugging)
-If you prefer running components in separate terminals:
-
-**Terminal 1: Blockchain**
 ```bash
 cd blockchain
-npx hardhat node
-# (In new tab) Deploy contract:
-npx hardhat run scripts/deploy.js --network localhost
+npm install
 ```
 
-**Terminal 2: API Bridge**
+### 3.2 Oracle/consensus stack and experiments (`iot-simulation/`)
+
+- Python — no version is pinned in the repository. (Verified against Python 3.13 while writing this README; no Python-version-specific syntax was observed in the code.)
+- `iot-simulation/requirements.txt` lists (no version pins): `web3`, `flask`, `flask-cors`, `python-dotenv`, `requests`, `OMPython`.
+- **Not listed in `requirements.txt` but imported by code in this directory and in `experiments/`:** `numpy`, `matplotlib`, `pandas`, `pytz`. Install these alongside the listed packages (see Section 9 for why this is a repository gap, not an omission in this README).
+- `OMPython` additionally requires a working OpenModelica installation (`omc` on `PATH`) to do anything beyond printing a warning and falling back to Python-only mock simulation.
+
 ```bash
 cd iot-simulation
-source venv/bin/activate
+python3 -m venv venv
+source venv/bin/activate        # Windows: venv\Scripts\activate
 pip install -r requirements.txt
-python api_bridge.py
+pip install numpy matplotlib pandas pytz   # not in requirements.txt; see note above
 ```
 
-**Terminal 3: Grid Simulation**
-```bash
-cd iot-simulation
-source venv/bin/activate
-python grid_bridge.py
-```
+### 3.3 OpenModelica (for `modelica/` and `iot-simulation/generate_mock_data.py`'s Modelica-backed data path)
 
-**Terminal 4: Frontend**
-```bash
-cd client
-npm run dev
-```
+Only required to regenerate `iot-simulation/mock_data/modelica_pv.csv` or to run `api_bridge.py`/`grid_bridge.py` with real Modelica simulation instead of their Python fallbacks.
 
----
-
-## 🔧 Configuration
-
-**`iot-simulation/.env`**
-```ini
-RPC_URL=http://127.0.0.1:8545
-API_PORT=5001
-diff_window_sec=60
-```
-
-**`client/.env`**
-```ini
-VITE_API_URL=http://localhost:5001
-```
-
----
-
-## 🧪 Testing the Simulation
-
-1.  Open the Dashboard at **http://localhost:5173**.
-2.  Navigate to **Grid Monitor** sidebar item.
-3.  Watch the voltage gauge. It should hover around **230V**.
-4.  Wait for a few seconds. The mock simulation will randomly trigger a dip to **~200V**.
-5.  Observe the UI flash **RED** and a new entry appear in the Incident Log.
-6.  Check the API logs to see the "High Priority" transaction being dispatched.
-
----
-
-## 📄 Paper Experiments: PV Inverter Model (OpenModelica)
-
-`iot-simulation/GridSystem.mo` (above) is the demo app's grid/load model and
-is unrelated to this. `modelica/PVInverter.mo` is a separate, real
-single-diode PV array model built for the Joulet paper's single-inverter
-gas experiment (`paper_experiments/single_inverter_hour.py`), which
-previously only had a simplified Python approximation
-(`iot-simulation/generate_mock_data.py`) with no series/shunt resistance
-and no real ODE/DAE solver behind it.
-
-### Install OpenModelica (no working Homebrew formula)
+- Windows: installer from openmodelica.org.
+- macOS: there is no working Homebrew formula (disabled upstream). Install via conda-forge:
 
 ```bash
 # download Miniforge (conda) for your architecture, then:
 bash Miniforge3-MacOSX-$(uname -m).sh -b -p ./.miniforge
 ./.miniforge/bin/conda install -y -c conda-forge openmodelica
-export PATH="$(pwd)/.miniforge/bin:$PATH"   # put the conda env's compilers on PATH before simulating
-omc --version                                # should print something like v1.27.2-cmake
+export PATH="$(pwd)/.miniforge/bin:$PATH"   # put the conda env's compilers on PATH
+omc --version                                # e.g. v1.27.2-cmake
 ```
 
-The first `omc` run also needs the Modelica Standard Library once:
+The first `omc` run needs the Modelica Standard Library once:
 
 ```bash
 echo 'installPackage(Modelica, "4.1.0+maint.om", exactMatch=true);' > /tmp/install_msl.mos
 ./.miniforge/bin/omc /tmp/install_msl.mos
 ```
 
-### Simulate and reproduce the table
+Then, inside the same environment:
 
 ```bash
-# 1. (re)derive the fitted series/shunt resistance (Rs, Rp) for the panel
-#    -> modelica/fitted_params.json
-.miniforge/bin/pip install -q numpy scipy matplotlib
-.miniforge/bin/python modelica/fit_params.py
-
-# 2. validate: STC peak power ~4.9 kW, I-V/P-V curve with MPP marked
-#    (modelica/pv_iv_curve.png), and 0-5.5 kW / non-negative bounds check
-.miniforge/bin/python modelica/validate_pv.py
-
-# 3. run the 8 h / 1 Hz OpenModelica simulation and write
-#    iot-simulation/mock_data/modelica_pv.csv
-.miniforge/bin/python modelica/run_pv.py
-
-# 4. rerun the paper's single-inverter table against both inputs
-cd paper_experiments
-../.miniforge/bin/python single_inverter_hour.py --hour 11 --seeds 0,1,2,3,4 --source both
+./.miniforge/bin/pip install -q numpy scipy matplotlib
 ```
 
-Step 4 prints a table comparing the Python generator and the real Modelica
-model across 5 seeds; `--source modelica` reads `modelica_pv.csv` at its
-native 1 Hz, `--source python` keeps the original zero-order-hold behavior
-over `realistic_sunny.csv` unchanged.
+### 3.4 Paper figure/table scripts (`paper_experiments/`)
+
+No dedicated `requirements.txt` exists for this directory. From reading the scripts: `numpy` and `matplotlib` are required everywhere; `seaborn` is optional (only `scripts/fig16_fraud_confusion_matrix.py` imports it, inside a `try/except ImportError`, with a fallback when absent).
+
+```bash
+pip install numpy matplotlib seaborn
+```
+
+### 3.5 Demo applications (optional, not needed to reproduce paper results)
+
+```bash
+cd client && npm install          # React dashboard
+cd ../joulet-wallet && npm install  # Demo wallet
+cd ../landing && npm install        # Landing page
+```
 
 ---
 
-**License**: MIT
+## 4. Which script reproduces which paper result
+
+Only mappings that could be verified directly in the code are listed. "Verified" means the script's own code, data, or docstring states the connection; nothing below is inferred without that evidence.
+
+| Paper result | Script(s) | Data source | Notes |
+|---|---|---|---|
+| **Fig. 3 — ARD response across 4 generation profiles** (`fig_ard_profiles`) | `paper_experiments/ard_reference.py` (reference figure) and `paper_experiments/scripts/make_paper_figures.py::make_ard_figure()` (IEEE camera-ready re-export) | Synthetic, closed-form (not live-traffic): `ard_reference.py`'s own `power_profile()`/`price_ratio()` generators, seed 0 | `make_paper_figures.py`'s header states it imports every constant and the `ard_dual` policy unmodified from `ard_reference.py` and changes only plotting/units/export format. |
+| **Table II — single-inverter, one-hour transaction-count/gas comparison, including the 98.22% reduction figure** | `paper_experiments/single_inverter_hour.py` | `iot-simulation/mock_data/realistic_sunny.csv` (`--source python`, default) or `modelica_pv.csv` (`--source modelica`, requires running `modelica/run_pv.py` first) | `--hour 11 --seeds 0,1,2,3,4 --source both` reproduces the comparison across both input sources; the `reduction_vs_direct` field for the ARD rows (e.g. `single_inverter_hour_11.json`) is `0.9822222222222222`, i.e. **98.22%**, for hour 11 — this is a mint-*count* reduction (64 mints vs. 3,600 for Direct Push), with gas assumed at a constant 70,000/mint, not measured. |
+| **Fig. 7 / Table of ARD convergence statistics** | `paper_experiments/scripts/fig7_convergence_boxplot.py` (real-traffic profile trials) and `paper_experiments/ard_reference.py` (closed-form `conv_s` statistic) | `paper_experiments/data/profiles_*.jsonl` (real) or synthetic (`ard_reference.py`) | Two independent sources of a "convergence time" statistic — one from real HTTP/consensus traffic (`run_profile_trial.py` logs), one from the closed-form reference simulator. Do not treat them as the same number. |
+| **Fig. 8 / Table IV — gas comparison (Direct Push / Static Batch / Joulet ARD), including the 81.89% gas-per-hour reduction figure** | `iot-simulation/experiments/run_gas_arm.py` (data collection, real transactions) → `paper_experiments/gas_arms_check.py` (table recomputation) → `paper_experiments/scripts/fig8_gas_comparison_errorbars.py` and `scripts/make_paper_figures.py::make_gas_figure()` (figures) | `paper_experiments/data/gas_comparison.jsonl` (real Hardhat `gasUsed` receipts) | `gas_arms_check.json`'s `gas_ard.reduction_vs_direct_pct` = `81.88942076391892`, i.e. **81.89%**, computed as `1 - (gas/hour for ARD) / (gas/hour for Direct Push)` from real measured gas (ARD: 69,102,642 gas/h vs. Direct Push: 381,559,533 gas/h, N=5 clean trials/arm after the ≥100-readings filter). This is a **measured gas-per-hour** reduction, distinct from Table II's transaction-count reduction above — the two percentages (98.22% and 81.89%) come from different scripts, different metrics (mint count vs. measured gas), and different runs; do not conflate them. |
+| **Figs. 5, 6 — latency breakdown and CDF** | `paper_experiments/scripts/fig5_latency_breakdown.py`, `fig6_latency_cdf.py` (via `scripts/pipeline.py`) | `paper_experiments/data/profiles_*.jsonl` | Real per-stage event timestamps from `iot-simulation/experiments/run_profile_trial.py` runs. |
+| **Fig. 9 — Ttarget sensitivity** | `paper_experiments/scripts/fig9_ttarget_sensitivity.py` (real traffic) and `ard_reference.py`'s `price_response_profile_A` block (closed-form) | `paper_experiments/data/ttarget.jsonl` (real, via `iot-simulation/experiments/run_ttarget.py`) or synthetic | |
+| **Fig. 10 — Lyapunov phase portrait / stability** | `paper_experiments/scripts/fig10_lyapunov_phase_portrait.py` | `paper_experiments/data/profiles_*.jsonl` | Real difficulty-adjustment event sequences. |
+| **Figs. 11, 12 — attack timeline, stake trajectories** | `paper_experiments/scripts/fig11_attack_timeline.py`, `fig12_stake_trajectories.py` | `paper_experiments/data/attacks_trials.jsonl`, `attacks_long.jsonl` (via `iot-simulation/experiments/run_attack_trials.py`) | |
+| **Fig. 13 — scalability throughput** | `paper_experiments/scripts/fig13_scalability_throughput.py`; see also `scale_steady_state.py` for the steady-state-vs-whole-run caveat | `paper_experiments/data/scale.jsonl` (via `iot-simulation/experiments/run_scale_level.py`) | |
+| **Fig. 14 — ZK overhead** | `paper_experiments/scripts/fig14_zk_overhead.py` | `paper_experiments/data/zk.jsonl` (via `iot-simulation/experiments/run_zk_overhead.py`) | Gas/latency are real for the mint and verify-call steps; proof-generation latency reflects `zk_prover.py`'s sleep-based mock, stated explicitly in the script. |
+| **Fig. 15 — consensus latency vs. node count** | `paper_experiments/scripts/fig15_consensus_latency.py` | `paper_experiments/data/consensus_sweep.jsonl` (via `iot-simulation/experiments/run_consensus_sweep.py`) | |
+| **Figs. 16, 17 — fraud confusion matrix, precision/recall** | `paper_experiments/scripts/fig16_fraud_confusion_matrix.py`, `fig17_precision_recall.py` | `paper_experiments/data/attacks_trials.jsonl` | |
+| **Fig. 18 — trust score over time** | `paper_experiments/scripts/fig18_trust_score_over_time.py` | `paper_experiments/data/attacks_trials.jsonl` (trial 0 only) | |
+| **Fig. 19 — ARD tracking error** | `paper_experiments/scripts/fig19_ard_tracking_error.py` (`T_target=15s`), `fig19_ard_tracking_error_60s.py` (`T_target=60s`) | `paper_experiments/data/profiles_*.jsonl`, `profiles_*_60s.jsonl` (the latter via `run_seq.py`/`run_long_experiments.sh`) | |
+| **Fig. 20 — uptime by node** | `paper_experiments/scripts/fig20_uptime_by_node.py` | `paper_experiments/data/attacks_trials.jsonl` | |
+| **Fig. 21 — sustained throughput** | `paper_experiments/scripts/fig21_sustained_throughput.py` | `paper_experiments/data/scale.jsonl` (`scale_10` run) | |
+
+No script in this repository could be found that reproduces any figure/table not listed above; the paper's text should be consulted for any result not in this table, and this README makes no claim about it either way.
+
+---
+
+## 5. Step-by-step usage
+
+All commands assume a shell at the repository root unless a `cd` is shown. Run steps in the order given — later steps depend on contracts being compiled/deployed and, for the figure scripts, on the relevant `data/*.jsonl` files already existing.
+
+### 5.1 Compile and test the contracts
+
+```bash
+cd blockchain
+npm install
+npx hardhat compile
+npx hardhat test
+```
+
+`npx hardhat test` runs the 28 tests in `test/security.test.js`, including the S7 group that prints real `gasUsed` for `n = 1, 3, 4, 7` oracle signatures to stdout.
+
+### 5.2 Run the reference (closed-form) ARD simulation
+
+```bash
+pip install numpy matplotlib
+cd paper_experiments
+python ard_reference.py --seeds 30          # full run (takes longer)
+# or: python ard_reference.py --seeds 5     # quick check
+```
+
+Writes `results/ard_reference_results.json`, `results/ard_reference_results.md`, and `results/fig_ard_profiles.png`.
+
+### 5.3 Run the single-inverter Table II comparison
+
+```bash
+cd paper_experiments
+python single_inverter_hour.py --hour 11 --seeds 0,1,2,3,4 --source python
+```
+
+To also run the OpenModelica-backed source, first set up OpenModelica (Section 3.3) and regenerate `modelica_pv.csv`:
+
+```bash
+cd modelica
+../.miniforge/bin/pip install -q numpy scipy matplotlib
+../.miniforge/bin/python fit_params.py
+../.miniforge/bin/python validate_pv.py
+../.miniforge/bin/python run_pv.py
+cd ../paper_experiments
+../.miniforge/bin/python single_inverter_hour.py --hour 11 --seeds 0,1,2,3,4 --source both
+```
+
+### 5.4 Collect real-transaction experiment data
+
+This regenerates the contents of `paper_experiments/data/*.jsonl` from scratch by replaying real, re-signed CSV rows through real oracle/consensus processes and a real local Hardhat chain. **This is the slow, infrastructure-dependent path** — the repository already ships the JSONL logs this step produces, so skip to Section 5.5 if you only want to regenerate figures/tables from the existing data.
+
+```bash
+# Terminal 1: local chain
+cd blockchain
+npx hardhat node
+
+# Terminal 2: experiment driver
+cd iot-simulation
+python3 -m venv venv && source venv/bin/activate
+pip install -r requirements.txt
+pip install numpy matplotlib pandas pytz
+
+# individual experiments, e.g.:
+python experiments/run_profile_trial.py A_high 0 900 60.0 30 ../paper_experiments/data/profiles_A_high_60s.jsonl
+python experiments/run_gas_arm.py direct 0 ../paper_experiments/data/gas_comparison.jsonl
+python experiments/run_attack_trials.py trials ../paper_experiments/data/attacks_trials.jsonl
+```
+
+The orchestration scripts (`iot-simulation/experiments/phase2.sh`, root `run_long_experiments.sh`/`run_parallel.sh`/`run_profiles_60s.sh`) automate sequences of the above, but **hardcode the absolute path `/Users/keshavs/Desktop/Joulet_Beta/iot-simulation`** from the original development machine. Edit that path to your own clone's location before running them, or call the individual `run_*.py` scripts directly as shown above (they take no hardcoded paths beyond their own file).
+
+### 5.5 Recompute tables and regenerate figures from existing data
+
+```bash
+pip install numpy matplotlib seaborn
+cd paper_experiments
+python gas_arms_check.py                 # Table IV numbers + 81.89% reduction
+python scale_steady_state.py             # whole-run vs steady-state scalability table
+python extract_table_data.py > /tmp/table_data.json   # consolidated numbers for figs 5/6/8/13/15/21
+cd scripts
+python make_all.py                       # runs all 18 fig5..fig21 scripts, writes data/summary_stats.txt
+python make_paper_figures.py             # IEEE camera-ready fig_ard_profiles + fig8_gas_comparison_kJ
+```
+
+Each individual `figN_*.py` script can also be run on its own (from `paper_experiments/scripts/`, or with that directory on `PYTHONPATH`): e.g. `python fig8_gas_comparison_errorbars.py`.
+
+### 5.6 Run the live demo stack (optional, not required to reproduce paper results)
+
+```bash
+./start.sh        # macOS/Linux; Windows: start.bat
+```
+
+Starts a Hardhat node, deploys `JouletToken`, starts `api_bridge.py`, and starts the `client/` and `joulet-wallet/` dev servers. See Section 2.6.
+
+---
+
+## 6. Configuration and parameters
+
+| Parameter | Where set | Default | Notes |
+|---|---|---|---|
+| `currentDifficulty` (legacy mint divisor, kWh per JLT) | `blockchain/contracts/JouletToken.sol` line 31 | `10` | The contract's own comment states this is a demo/hackathon value; it recommends `1000` for "economic model compliance" in production. Changeable via `setDifficulty()`. |
+| `kappaBps` (physical-bound tolerance) | `JouletToken.sol`, via `setKappaBps()` | `10_000` (κ = 1.00) | Must be in `[10000, 20000]` (κ ∈ [1.00, 2.00]). |
+| `minStake`, `slashBps` | `OracleRegistry` constructor args | set per-deployment (e.g. `100 JLT`, `50%` in the test suite) | No default in the contract itself; the test suite's values are not a protocol default. |
+| `T_tgt`, `D_min`, `D_max`, `D_0`, `m` bounds | `paper_experiments/ard_reference.py` top-of-file constants | `T_TGT=60`, `D_MIN=1`, `D_MAX=500`, `D_0=10`, `m∈[0.6,1.4]` | Reused unmodified by `single_inverter_hour.py` and `make_paper_figures.py`. |
+| `DIFF_TARGET_INTERVAL` (live consensus engine's ARD target) | `iot-simulation/consensus_engine.py`, env `DIFF_TARGET_INTERVAL` | `15.0` s | Distinct implementation from `ard_reference.py`'s closed-form law (simple ×1.2/×0.8 multiplicative step vs. the paper's dual-signal law). |
+| `CONSENSUS_QUORUM` | `consensus_engine.py`, env | `3` | Minimum vote count before consensus is evaluated (not the same as the on-chain weighted-2/3 quorum in `OracleRegistry`/`reportVerifiedBatch`). |
+| `GAS_PER_MINT_ASSUMED` | `paper_experiments/single_inverter_hour.py` | `70,000` | Stated in the script as an assumption for Table II, distinct from the measured 110,281–146,849 gas/tx range reported by `gas_arms_check.py`. |
+
+**Expected outputs**, by step: Section 5.1 → console test output plus gas numbers; 5.2 → `results/ard_reference_results.{json,md}` and a PNG; 5.3 → `results/single_inverter_hour_<source>_<hour>_seed<seed>.json` files and a printed table; 5.4 → appended/new `data/*.jsonl` files; 5.5 → updated `results/*.json`, `data/summary_stats.txt`, and PNG/PDF figures in `figures/` and `paper_figures/`.
+
+---
+
+## 7. Known limitations
+
+- **`iot-simulation/requirements.txt` is incomplete.** `numpy`, `matplotlib`, and `pandas` are imported by scripts in this directory (`market_simulation.py`, `token_simulation.py`, and transitively by anything importing them) and `pytz` is imported directly by `oracle_node.py`, but none of the four appear in `requirements.txt`. A fresh `pip install -r requirements.txt` alone is not sufficient to run every script in the directory.
+- **The orchestration shell scripts hardcode a development-machine path.** `iot-simulation/experiments/phase2.sh`, `run_long_experiments.sh`, `run_parallel.sh`, and `run_profiles_60s.sh` all `cd /Users/keshavs/Desktop/Joulet_Beta/iot-simulation`, a path specific to the repository's original author. They must be edited (or their commands run manually) in any other checkout.
+- **`zk_prover.py` is explicitly a mock**, not a real zero-knowledge proof system: proof-generation time is dominated by fixed `time.sleep()` calls, and the on-chain `verifyPhysicsProof()` is a plain arithmetic check, not a pairing-based SNARK verifier. Every script that uses it (`run_zk_overhead.py`, `fig14_zk_overhead.py`) repeats this caveat in its own docstring/log output, and it is repeated here rather than presented as a limitation discovered independently.
+- **The live demo stack's oracle-consensus pipeline (`iot-simulation/`) and the on-chain quorum-verified settlement path (`OracleRegistry`/`reportVerifiedBatch` in `JouletToken.sol`) are not wired together.** The live demo always calls the legacy single-submitter `reportEnergyProduction`; the quorum/staking/slashing path is only exercised by `blockchain/test/security.test.js`. A reader should not assume the live demo demonstrates on-chain quorum verification.
+- **Weather correlation (oracle Check 5 in `oracle_node.py`) is implemented but not enforced** — the rejection condition is present in the code but commented out, per the script's own "MVP" comment, so a reading cannot currently be rejected for a weather mismatch even though the Open-Meteo API call is made (unless `JOULET_SKIP_WEATHER=1`).
+- **Two numerically different "reduction" percentages exist for related but distinct comparisons** (98.22% mint-count reduction in `single_inverter_hour.py`'s Table II vs. 81.89% measured gas-per-hour reduction in `gas_arms_check.py`'s Fig. 8/Table IV). Section 4 states which is which; they should not be used interchangeably.
+- **`paper_experiments/scratch*.py` files have no docstrings or comments explaining their purpose** and are not called by any figure/table pipeline script; this README does not guess at what they were for.
+- **`signer.py`'s own `__main__` self-test references `mock_data/sunny_day.csv`**, a filename that does not exist in this repository (only `realistic_sunny.csv` does), so running `python signer.py` directly will report "No payloads generated." This does not affect the `sign_data()`/`process_csv()` functions when imported by other scripts.
+- **`integration_test.py`'s module docstring says it pipes data through "the Oracle Network"** but the script actually posts to a single oracle node's endpoint; this is noted in Section 2.2's table rather than silently corrected, since the code itself (not this README) is the source of truth.
+- **`joulet-wallet/src/core/transactionManager.ts`'s `submitBatch()` targets a function signature, `submitVerifiedBatch(uint256,bytes32)`, that does not exist on the current `JouletToken.sol`.** The contract's actual quorum-verified entry point is `reportVerifiedBatch(Batch,bytes[])` (a struct plus a signature array, not a plain `uint256`/`bytes32` pair). This looks like a leftover from an earlier contract revision; calling `submitBatch()` as written will revert against the contract in this repository.
+- **`blockchain/scripts/deploy.js` does not deploy or wire up `OracleRegistry`.** Anyone wanting to exercise `reportVerifiedBatch` end-to-end outside of the test suite must replicate the registry/settlement wiring shown in `blockchain/test/security.test.js`'s `deployAll()` or `iot-simulation/experiments/common.py`'s `deploy_joulet()` (note: `common.py`'s helper only deploys and authorizes `JouletToken` for the legacy path — it also does not wire up `OracleRegistry`).
+
+---
+
+## 8. How to cite
+
+> U. Jothi, K. S, and V. H. SK, "Joulet: A Blockchain-Enabled DePIN Oracle with Proof of Generation and Adaptive Frequency Control for Decentralized Renewable Energy Tokenization," *IEEE Latin America Transactions*, submission ID 11225.
+
+(Volume/issue/page/DOI are not yet available for a submission and are intentionally omitted — update this entry once the paper is accepted and assigned final publication details.)
+
+## 9. License
+
+This repository is licensed under the MIT License — see [`LICENSE`](LICENSE) for the full text.
