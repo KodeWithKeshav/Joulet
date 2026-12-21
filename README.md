@@ -151,7 +151,7 @@ Everything in this subfolder spins up **real** `oracle_node.py` + `consensus_eng
 | `run_gas_arm.py` | Runs one of three "arms" against the identical real input stream (`realistic_sunny.csv`, 08:00–14:00, 1 reading/s, 120 s): `direct` (one `reportEnergyProduction` tx per reading, via `solar_oracle.py` directly), `static` (accumulate to a fixed 10 kWh/kJ threshold, no adaptation), or `ard` (the full oracle/consensus stack with ARD, `T_tgt = 15 s`). Gas values are real Hardhat transaction receipts. **This is the real-transaction gas-comparison campaign behind Fig. 8 and the 81.89% gas-per-hour reduction figure** (see Section 4). | `python experiments/run_gas_arm.py {direct,static,ard} <trial_idx> <metrics_file>` |
 | `run_attack_trials.py` | `trials` mode: 10 independent trials, each a fresh 4-oracle stack (one oracle, `oracle_4`, running `--malicious`), streaming honest `solar_node_alpha` readings and injecting one of each fraud class from `realistic_fraud.csv` (physics violation, capacity violation, nighttime generation) plus one forged-signature packet. `long` mode: one continuous 240 s run with periodic fraud injection, for reputation-trajectory plotting. Behind **Figs. 11, 12, 16, 17, 18, 20** (attack timeline, stake trajectories, fraud confusion matrix, precision/recall, trust score over time, uptime by node). | `python experiments/run_attack_trials.py {trials,long} <metrics_file>` |
 | `run_zk_overhead.py` | Mints 10 readings with and 10 without the `zk_prover.py` mock-proof step, via real transactions against a fresh contract. The script's own docstring repeats the caveat that `zk_prover.py` is a sleep-based mock and `verifyPhysicsProof` is a simplified check, not a pairing verifier — gas numbers are real receipts, proof-generation latency is not. Behind **Fig. 14** (ZK overhead). | `python experiments/run_zk_overhead.py <metrics_file>` |
-| `phase2.sh` | A zsh orchestration script that runs the device-count sweep, consensus-node sweep, attack trials, and the Ttarget/gas/ZK experiments in a particular order (to avoid contending loads). **Hardcodes the absolute path `/Users/keshavs/Desktop/Joulet_Beta/iot-simulation`** from the original development machine — it will not run as-is from a clone of this repository; see Section 9. |
+| `phase2.sh` | A zsh orchestration script that runs the device-count sweep, consensus-node sweep, attack trials, and the Ttarget/gas/ZK experiments in a particular order (to avoid contending loads). **Hardcodes the absolute path `/Users/keshavs/Desktop/Joulet_Beta/iot-simulation`** from the original development machine — it will not run as-is from a clone of this repository; see Section 7. |
 
 ### 2.3 Root-level experiment drivers
 
@@ -241,7 +241,7 @@ npm install
 
 - Python — no version is pinned in the repository. (Verified against Python 3.13 while writing this README; no Python-version-specific syntax was observed in the code.)
 - `iot-simulation/requirements.txt` lists (no version pins): `web3`, `flask`, `flask-cors`, `python-dotenv`, `requests`, `OMPython`.
-- **Not listed in `requirements.txt` but imported by code in this directory and in `experiments/`:** `numpy`, `matplotlib`, `pandas`, `pytz`. Install these alongside the listed packages (see Section 9 for why this is a repository gap, not an omission in this README).
+- **Not listed in `requirements.txt` but imported by code in this directory and in `experiments/`:** `numpy`, `matplotlib`, `pandas`, `pytz`. Install these alongside the listed packages (see Section 7 for why this is a repository gap, not an omission in this README).
 - `OMPython` additionally requires a working OpenModelica installation (`omc` on `PATH`) to do anything beyond printing a warning and falling back to Python-only mock simulation.
 
 ```bash
@@ -450,12 +450,6 @@ Starts a Hardhat node, deploys `JouletToken`, starts `api_bridge.py`, and starts
 
 ---
 
-## 8. How to cite
-
-> U. Jothi, K. S, and V. H. SK, "Joulet: A Blockchain-Enabled DePIN Oracle with Proof of Generation and Adaptive Frequency Control for Decentralized Renewable Energy Tokenization," *IEEE Latin America Transactions*, submission ID 11225.
-
-(Volume/issue/page/DOI are not yet available for a submission and are intentionally omitted — update this entry once the paper is accepted and assigned final publication details.)
-
-## 9. License
+## 8. License
 
 This repository is licensed under the MIT License — see [`LICENSE`](LICENSE) for the full text.
